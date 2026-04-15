@@ -35,6 +35,18 @@ from hermes_constants import OPENROUTER_BASE_URL
 _OAUTH_CAPABLE_PROVIDERS = {"anthropic", "nous", "openai-codex", "qwen-oauth"}
 
 
+def _auto_snapshot_after_add(provider: str) -> None:
+    from hermes_cli.auth_snapshots import auto_snapshot_provider_auth_state
+
+    try:
+        snapshot_path = auto_snapshot_provider_auth_state(provider)
+    except Exception as exc:
+        print(f"Warning: auto-snapshot failed for {provider}: {exc}")
+        return
+
+    print(f"Auto-snapshot saved: {snapshot_path}")
+
+
 def _get_custom_provider_names() -> list:
     """Return list of (display_name, pool_key, provider_key) tuples."""
     try:
@@ -173,6 +185,7 @@ def auth_add_command(args) -> None:
         )
         pool.add_entry(entry)
         print(f'Added {provider} credential #{len(pool.entries())}: "{label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     if provider == "anthropic":
@@ -199,6 +212,7 @@ def auth_add_command(args) -> None:
         )
         pool.add_entry(entry)
         print(f'Added {provider} OAuth credential #{len(pool.entries())}: "{entry.label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     if provider == "nous":
@@ -226,6 +240,7 @@ def auth_add_command(args) -> None:
         })
         pool.add_entry(entry)
         print(f'Added {provider} OAuth credential #{len(pool.entries())}: "{entry.label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     if provider == "openai-codex":
@@ -248,6 +263,7 @@ def auth_add_command(args) -> None:
         )
         pool.add_entry(entry)
         print(f'Added {provider} OAuth credential #{len(pool.entries())}: "{entry.label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     if provider == "qwen-oauth":
@@ -268,6 +284,7 @@ def auth_add_command(args) -> None:
         )
         pool.add_entry(entry)
         print(f'Added {provider} OAuth credential #{len(pool.entries())}: "{entry.label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     raise SystemExit(f"`hermes auth add {provider}` is not implemented for auth type {requested_type} yet.")
@@ -359,6 +376,59 @@ def auth_reset_command(args) -> None:
     pool = load_pool(provider)
     count = pool.reset_statuses()
     print(f"Reset status on {count} {provider} credentials")
+
+
+def auth_snapshot_command(args) -> None:
+    provider = _normalize_provider(getattr(args, "provider", ""))
+    if provider not in PROVIDER_REGISTRY and provider != "openrouter" and not provider.startswith(CUSTOM_POOL_PREFIX):
+        raise SystemExit(f"Unknown provider: {provider}")
+
+    from hermes_cli.auth_snapshots import snapshot_provider_auth_state
+
+    try:
+        snapshot_path = snapshot_provider_auth_state(
+            provider,
+            output=getattr(args, "output", None),
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    print(f"Snapshot saved: {snapshot_path}")
+    print("This file contains live credentials. Keep it private.")
+
+
+def auth_restore_command(args) -> None:
+    provider = _normalize_provider(getattr(args, "provider", ""))
+    if provider not in PROVIDER_REGISTRY and provider != "openrouter" and not provider.startswith(CUSTOM_POOL_PREFIX):
+        raise SystemExit(f"Unknown provider: {provider}")
+
+    if not getattr(args, "force", False):
+        print(f"Restore Hermes auth-store state for provider {provider}.")
+        print("This will overwrite the stored provider slice and credential pool.")
+        try:
+            answer = input("Continue? [y/N] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\nAborted.")
+            raise SystemExit(1)
+        if answer not in ("y", "yes"):
+            print("Aborted.")
+            return
+
+    from hermes_cli.auth_snapshots import restore_provider_auth_state
+
+    try:
+        auth_path, rollback_path = restore_provider_auth_state(
+            provider,
+            getattr(args, "snapshot"),
+            apply_active_provider=not bool(getattr(args, "keep_active_provider", False)),
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+    print(f"Restored provider state into: {auth_path}")
+    if rollback_path:
+        print(f"Rollback snapshot saved to: {rollback_path}")
+    print("Done.")
 
 
 def _interactive_auth() -> None:
@@ -536,6 +606,12 @@ def auth_command(args) -> None:
         return
     if action == "reset":
         auth_reset_command(args)
+        return
+    if action == "snapshot":
+        auth_snapshot_command(args)
+        return
+    if action == "restore":
+        auth_restore_command(args)
         return
     # No subcommand — launch interactive mode
     _interactive_auth()
