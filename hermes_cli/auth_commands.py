@@ -35,6 +35,18 @@ from hermes_constants import OPENROUTER_BASE_URL
 _OAUTH_CAPABLE_PROVIDERS = {"anthropic", "nous", "openai-codex", "qwen-oauth"}
 
 
+def _auto_snapshot_after_add(provider: str) -> None:
+    from hermes_cli.auth_snapshots import auto_snapshot_provider_auth_state
+
+    try:
+        snapshot_path = auto_snapshot_provider_auth_state(provider)
+    except Exception as exc:
+        print(f"Warning: auto-snapshot failed for {provider}: {exc}")
+        return
+
+    print(f"Auto-snapshot saved: {snapshot_path}")
+
+
 def _get_custom_provider_names() -> list:
     """Return list of (display_name, pool_key, provider_key) tuples."""
     try:
@@ -173,6 +185,7 @@ def auth_add_command(args) -> None:
         )
         pool.add_entry(entry)
         print(f'Added {provider} credential #{len(pool.entries())}: "{label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     if provider == "anthropic":
@@ -199,6 +212,7 @@ def auth_add_command(args) -> None:
         )
         pool.add_entry(entry)
         print(f'Added {provider} OAuth credential #{len(pool.entries())}: "{entry.label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     if provider == "nous":
@@ -226,6 +240,7 @@ def auth_add_command(args) -> None:
         })
         pool.add_entry(entry)
         print(f'Added {provider} OAuth credential #{len(pool.entries())}: "{entry.label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     if provider == "openai-codex":
@@ -248,6 +263,7 @@ def auth_add_command(args) -> None:
         )
         pool.add_entry(entry)
         print(f'Added {provider} OAuth credential #{len(pool.entries())}: "{entry.label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     if provider == "qwen-oauth":
@@ -268,6 +284,7 @@ def auth_add_command(args) -> None:
         )
         pool.add_entry(entry)
         print(f'Added {provider} OAuth credential #{len(pool.entries())}: "{entry.label}"')
+        _auto_snapshot_after_add(provider)
         return
 
     raise SystemExit(f"`hermes auth add {provider}` is not implemented for auth type {requested_type} yet.")

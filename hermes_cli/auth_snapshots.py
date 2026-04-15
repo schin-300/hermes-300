@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional
 from hermes_cli.auth import _auth_file_path, _auth_store_lock, _load_auth_store, _save_auth_store
 
 SNAPSHOT_FORMAT = "hermes-auth-store-snapshot.v1"
+AUTO_SNAPSHOT_KEEP = 25
 
 
 def _timestamp() -> str:
@@ -22,6 +23,10 @@ def _timestamp() -> str:
 
 def _snapshot_root() -> Path:
     return Path.home() / "hermes-auth-snapshots"
+
+
+def _automatic_snapshot_root() -> Path:
+    return _snapshot_root() / "automatic"
 
 
 def _slugify_provider(provider: str) -> str:
@@ -67,6 +72,24 @@ def _write_private_json(path: Path, payload: Dict[str, Any]) -> Path:
         try:
             if tmp_path.exists():
                 tmp_path.unlink()
+        except OSError:
+            pass
+
+
+def _prune_old_snapshots(root: Path, *, keep: int) -> None:
+    if keep <= 0 or not root.is_dir():
+        return
+    snapshots = sorted(
+        (
+            item for item in root.iterdir()
+            if item.is_file() and item.suffix.lower() == ".json"
+        ),
+        key=lambda item: item.stat().st_mtime,
+        reverse=True,
+    )
+    for stale in snapshots[keep:]:
+        try:
+            stale.unlink()
         except OSError:
             pass
 
@@ -129,6 +152,15 @@ def snapshot_provider_auth_state(provider: str, *, output: Optional[str] = None)
 
     out_path = _resolve_output_path(provider, output)
     return _write_private_json(out_path, snapshot)
+
+
+def auto_snapshot_provider_auth_state(provider: str, *, keep: int = AUTO_SNAPSHOT_KEEP) -> Path:
+    """Write an automatic provider snapshot to a disk backup folder."""
+    root = _automatic_snapshot_root() / _slugify_provider(provider)
+    out_path = root / f"auto-{_slugify_provider(provider)}-{_timestamp()}.json"
+    snapshot_path = snapshot_provider_auth_state(provider, output=str(out_path))
+    _prune_old_snapshots(root, keep=keep)
+    return snapshot_path
 
 
 def _load_snapshot(path: Path) -> Dict[str, Any]:

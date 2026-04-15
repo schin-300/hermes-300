@@ -4,7 +4,9 @@ from pathlib import Path
 import pytest
 
 from hermes_cli.auth_snapshots import (
+    AUTO_SNAPSHOT_KEEP,
     SNAPSHOT_FORMAT,
+    auto_snapshot_provider_auth_state,
     restore_provider_auth_state,
     snapshot_provider_auth_state,
 )
@@ -195,3 +197,81 @@ def test_restore_rejects_provider_mismatch(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="Snapshot is for provider nous"):
         restore_provider_auth_state("openai-codex", str(snapshot_path))
+
+
+def test_auto_snapshot_writes_to_automatic_backup_folder(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    hermes_home = home / ".hermes"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+
+    auth_store = _sample_auth_store()
+    _write_auth_store(hermes_home / "auth.json", auth_store)
+
+    snapshot_path = auto_snapshot_provider_auth_state("openai-codex")
+
+    assert snapshot_path.parent == home / "hermes-auth-snapshots" / "automatic" / "openai-codex"
+    payload = _read_json(snapshot_path)
+    assert payload["provider"] == "openai-codex"
+    assert payload["credential_pool"] == auth_store["credential_pool"]["openai-codex"]
+
+
+def test_auto_snapshot_prunes_old_backups(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    hermes_home = home / ".hermes"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+
+    auth_store = _sample_auth_store()
+    _write_auth_store(hermes_home / "auth.json", auth_store)
+
+    root = home / "hermes-auth-snapshots" / "automatic" / "openai-codex"
+    root.mkdir(parents=True, exist_ok=True)
+    for i in range(AUTO_SNAPSHOT_KEEP + 3):
+        old_path = root / f"old-{i:02d}.json"
+        old_path.write_text("{}", encoding="utf-8")
+
+    auto_snapshot_provider_auth_state("openai-codex")
+
+    current = sorted(item.name for item in root.iterdir() if item.is_file())
+    assert len(current) == AUTO_SNAPSHOT_KEEP
+    assert any(name.startswith("auto-openai-codex-") for name in current)
+
+
+def test_auth_add_creates_automatic_disk_snapshot(tmp_path, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from hermes_cli.auth_commands import auth_add_command
+
+    home = tmp_path / "home"
+    hermes_home = home / ".hermes"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+
+    auth_add_command(SimpleNamespace(
+        provider="openrouter",
+        auth_type="api_key",
+        label="backup-test",
+        api_key="sk-test",
+        portal_url=None,
+        inference_url=None,
+        client_id=None,
+        scope=None,
+        no_browser=False,
+        timeout=None,
+        insecure=False,
+        ca_bundle=None,
+    ))
+
+    out = capsys.readouterr().out
+    assert 'Added openrouter credential #1: "backup-test"' in out
+    assert "Auto-snapshot saved:" in out
+
+    root = home / "hermes-auth-snapshots" / "automatic" / "openrouter"
+    snapshots = list(root.glob("auto-openrouter-*.json"))
+    assert len(snapshots) == 1
+
+    payload = _read_json(snapshots[0])
+    assert payload["provider"] == "openrouter"
+    assert len(payload["credential_pool"]) == 1
+    assert payload["credential_pool"][0]["label"] == "backup-test"
