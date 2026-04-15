@@ -4914,6 +4914,31 @@ For more help on a command:
     auth_remove.add_argument("target", help="Credential index, entry id, or exact label")
     auth_reset = auth_subparsers.add_parser("reset", help="Clear exhaustion status for all credentials for a provider")
     auth_reset.add_argument("provider", help="Provider id")
+    auth_snapshot = auth_subparsers.add_parser(
+        "snapshot",
+        help="Save one provider's Hermes auth-store state to a private JSON file",
+    )
+    auth_snapshot.add_argument("provider", help="Provider id")
+    auth_snapshot.add_argument(
+        "-o", "--output",
+        help="Output path or directory for the snapshot JSON",
+    )
+    auth_restore = auth_subparsers.add_parser(
+        "restore",
+        help="Restore one provider's Hermes auth-store state from a snapshot JSON file",
+    )
+    auth_restore.add_argument("provider", help="Provider id")
+    auth_restore.add_argument("snapshot", help="Path to a snapshot JSON file")
+    auth_restore.add_argument(
+        "--force", "-f",
+        action="store_true",
+        help="Restore without confirmation",
+    )
+    auth_restore.add_argument(
+        "--keep-active-provider",
+        action="store_true",
+        help="Do not change auth.json active_provider during restore",
+    )
     auth_parser.set_defaults(func=cmd_auth)
 
     # =========================================================================

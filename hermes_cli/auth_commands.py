@@ -361,6 +361,59 @@ def auth_reset_command(args) -> None:
     print(f"Reset status on {count} {provider} credentials")
 
 
+def auth_snapshot_command(args) -> None:
+    provider = _normalize_provider(getattr(args, "provider", ""))
+    if provider not in PROVIDER_REGISTRY and provider != "openrouter" and not provider.startswith(CUSTOM_POOL_PREFIX):
+        raise SystemExit(f"Unknown provider: {provider}")
+
+    from hermes_cli.auth_snapshots import snapshot_provider_auth_state
+
+    try:
+        snapshot_path = snapshot_provider_auth_state(
+            provider,
+            output=getattr(args, "output", None),
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+
+    print(f"Snapshot saved: {snapshot_path}")
+    print("This file contains live credentials. Keep it private.")
+
+
+def auth_restore_command(args) -> None:
+    provider = _normalize_provider(getattr(args, "provider", ""))
+    if provider not in PROVIDER_REGISTRY and provider != "openrouter" and not provider.startswith(CUSTOM_POOL_PREFIX):
+        raise SystemExit(f"Unknown provider: {provider}")
+
+    if not getattr(args, "force", False):
+        print(f"Restore Hermes auth-store state for provider {provider}.")
+        print("This will overwrite the stored provider slice and credential pool.")
+        try:
+            answer = input("Continue? [y/N] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\nAborted.")
+            raise SystemExit(1)
+        if answer not in ("y", "yes"):
+            print("Aborted.")
+            return
+
+    from hermes_cli.auth_snapshots import restore_provider_auth_state
+
+    try:
+        auth_path, rollback_path = restore_provider_auth_state(
+            provider,
+            getattr(args, "snapshot"),
+            apply_active_provider=not bool(getattr(args, "keep_active_provider", False)),
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+    print(f"Restored provider state into: {auth_path}")
+    if rollback_path:
+        print(f"Rollback snapshot saved to: {rollback_path}")
+    print("Done.")
+
+
 def _interactive_auth() -> None:
     """Interactive credential pool management when `hermes auth` is called bare."""
     # Show current pool status first
@@ -536,6 +589,12 @@ def auth_command(args) -> None:
         return
     if action == "reset":
         auth_reset_command(args)
+        return
+    if action == "snapshot":
+        auth_snapshot_command(args)
+        return
+    if action == "restore":
+        auth_restore_command(args)
         return
     # No subcommand — launch interactive mode
     _interactive_auth()
